@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Schichtplaner ZieglerBräu</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- jsPDF library for creating PDFs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- html2canvas library for taking "screenshots" of HTML elements -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- PWA Manifest Link -->
+    <link rel="manifest" id="manifest">
+    <!-- Theme Color for PWA -->
+    <meta name="theme-color" content="#b45309">
+    <!-- iOS specific PWA tags -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-title" content="Schichtplan">
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Ensure the table has a white background for the screenshot */
+        #schedule-container {
+            background-color: white;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800">
+
+    <div class="container mx-auto p-4 md:p-8">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-gray-900">Schichtplaner</h1>
+            <p class="text-lg text-gray-600 mt-2">Wöchentliche Schichtpläne im ZieglerBräu-Layout erstellen.</p>
+        </header>
+
+        <!-- Configuration Section -->
+        <div id="config-section" class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
+            <!-- Employee Management -->
+            <div id="employee-management-card" class="bg-white p-6 rounded-xl shadow-md md:col-span-2">
+                <h2 class="text-2xl font-semibold mb-4 border-b pb-2">Mitarbeiter verwalten</h2>
+                <div id="employee-list" class="space-y-2 mb-4"></div>
+                <div class="flex space-x-2">
+                    <input type="text" id="employee-name-input" placeholder="Name des Mitarbeiters" class="flex-grow w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <button id="add-employee-btn" class="bg-blue-600 text-white font-semibold px-4 py-2 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-colors">Hinzufügen</button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Schedule Generation Section -->
+        <div class="bg-white p-6 rounded-xl shadow-md mb-8">
+            <h2 class="text-2xl font-semibold mb-4">Woche auswählen</h2>
+            <div class="flex justify-center items-center space-x-4">
+                <button id="prev-week-btn" class="bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg hover:bg-gray-700">&lt; Vorige Woche</button>
+                <button id="current-week-btn" class="bg-blue-600 text-white font-semibold px-4 py-2 rounded-lg hover:bg-blue-700">Diese Woche</button>
+                <button id="next-week-btn" class="bg-gray-600 text-white font-semibold px-4 py-2 rounded-lg hover:bg-gray-700">Nächste Woche &gt;</button>
+            </div>
+        </div>
+        
+        <!-- Action Buttons -->
+        <div id="action-buttons" class="text-center my-6 hidden">
+             <button id="export-pdf-btn" class="bg-red-600 text-white font-semibold px-6 py-3 rounded-lg hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-opacity-50 transition-transform transform hover:scale-105">
+                Als PDF exportieren
+            </button>
+        </div>
+
+        <!-- Schedule Display -->
+        <div id="schedule-display-wrapper" class="bg-white rounded-xl shadow-md overflow-x-auto">
+            <div id="schedule-container" class="p-8">
+                <!-- The generated schedule table will be inserted here -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- PWA SETUP ---
+        // 1. Create Manifest dynamically
+        const manifest = {
+            "name": "ZieglerBräu Schichtplaner",
+            "short_name": "Schichtplan",
+            "start_url": ".",
+            "display": "standalone",
+            "background_color": "#ffffff",
+            "theme_color": "#b45309",
+            "description": "Ein einfacher Schichtplaner für den ZieglerBräu Biergarten.",
+            "icons": [
+                {
+                    "src": "https://placehold.co/192x192/8C6F3C/FFFFFF?text=ZB",
+                    "sizes": "192x192",
+                    "type": "image/png",
+                    "purpose": "any maskable"
+                },
+                {
+                    "src": "https://placehold.co/512x512/8C6F3C/FFFFFF?text=ZB",
+                    "sizes": "512x512",
+                    "type": "image/png"
+                }
+            ]
+        };
+        const manifestBlob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
+        const manifestURL = URL.createObjectURL(manifestBlob);
+        document.getElementById('manifest').setAttribute('href', manifestURL);
+
+        // 2. Register Service Worker for offline capability
+        if ('serviceWorker' in navigator) {
+            const serviceWorkerContent = `
+                const CACHE_NAME = 'schichtplaner-cache-v1';
+                // This list is intentionally minimal. The browser will cache other resources automatically.
+                const urlsToCache = ['/'];
+
+                self.addEventListener('install', event => {
+                    event.waitUntil(
+                        caches.open(CACHE_NAME)
+                            .then(cache => {
+                                console.log('Opened cache');
+                                return cache.addAll(urlsToCache);
+                            })
+                    );
+                    self.skipWaiting();
+                });
+
+                self.addEventListener('fetch', event => {
+                    event.respondWith(
+                        caches.match(event.request)
+                            .then(response => {
+                                // Cache hit - return response
+                                if (response) {
+                                    return response;
+                                }
+                                // Clone the request to use it in the cache and for the network request
+                                const fetchRequest = event.request.clone();
+                                return fetch(fetchRequest).then(
+                                    response => {
+                                        // Check if we received a valid response
+                                        if (!response || response.status !== 200 || response.type !== 'basic') {
+                                            return response;
+                                        }
+                                        const responseToCache = response.clone();
+                                        caches.open(CACHE_NAME)
+                                            .then(cache => {
+                                                cache.put(event.request, responseToCache);
+                                            });
+                                        return response;
+                                    }
+                                );
+                            })
+                    );
+                });
+            `;
+            const swBlob = new Blob([serviceWorkerContent], {type: 'application/javascript'});
+            const swURL = URL.createObjectURL(swBlob);
+
+            window.addEventListener('load', () => {
+                 navigator.serviceWorker.register(swURL)
+                    .then(registration => console.log('ServiceWorker registration successful.'))
+                    .catch(error => console.log('ServiceWorker registration failed: ', error));
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            // --- STATE MANAGEMENT ---
+            let currentDate = new Date();
+            let employees = [
+                { id: 1, name: 'USCHI' },
+                { id: 2, name: 'SIMONE' },
+                { id: 3, name: 'HÜLJA' },
+                { id: 4, name: 'SONJA' },
+                { id: 5, name: 'NANCY' },
+                { id: 6, name: 'SOFKA' },
+                { id: 7, name: 'DANA' },
+                { id: 8, name: 'ZAIDE' },
+                { id: 9, name: 'STEFFI' },
+                { id: 10, name: 'EDA' },
+                { id: 11, name: 'DILEK' },
+                { id: 12, name: 'RENATE' },
+                { id: 13, name: 'VIOLETTA' },
+                { id: 14, name: 'METIN' },
+                { id: 15, name: 'EXI' }
+            ];
+            let scheduleData = {}; // Stores { 'employeeId-YYYY-MM-DD': 'Uhrzeit Text' }
+
+            // --- DOM ELEMENTS ---
+            const employeeList = document.getElementById('employee-list');
+            const addEmployeeBtn = document.getElementById('add-employee-btn');
+            const employeeNameInput = document.getElementById('employee-name-input');
+            
+            const prevWeekBtn = document.getElementById('prev-week-btn');
+            const currentWeekBtn = document.getElementById('current-week-btn');
+            const nextWeekBtn = document.getElementById('next-week-btn');
+            
+            const scheduleContainer = document.getElementById('schedule-container');
+            const exportPdfBtn = document.getElementById('export-pdf-btn');
+            const actionButtons = document.getElementById('action-buttons');
+
+            // --- INITIALIZATION ---
+            function initialize() {
+                renderEmployees();
+                addEventListeners();
+                displayWeek(currentDate);
+            }
+            
+            // --- DATE & WEEK FUNCTIONS ---
+            function getWeek(date) {
+                const startOfWeek = new Date(date);
+                const day = startOfWeek.getDay();
+                const diff = startOfWeek.getDate() - day + (day === 0 ? -6 : 1); // adjust when day is sunday
+                startOfWeek.setDate(diff);
+
+                const week = [];
+                for (let i = 0; i < 7; i++) {
+                    const weekDay = new Date(startOfWeek);
+                    weekDay.setDate(startOfWeek.getDate() + i);
+                    week.push(weekDay);
+                }
+                return week;
+            }
+
+            function formatDate(date) {
+                const year = date.getFullYear();
+                const month = String(date.getMonth() + 1).padStart(2, '0');
+                const day = String(date.getDate()).padStart(2, '0');
+                return `${year}-${month}-${day}`;
+            }
+            
+            function displayWeek(date) {
+                const week = getWeek(date);
+                generateSchedule(week);
+            }
+
+            // --- RENDER FUNCTIONS ---
+            function renderEmployees() {
+                employeeList.innerHTML = '';
+                if (employees.length === 0) {
+                    employeeList.innerHTML = '<p class="text-gray-500">Noch keine Mitarbeiter hinzugefügt.</p>';
+                    return;
+                }
+                employees.forEach(emp => {
+                    const div = document.createElement('div');
+                    div.className = 'flex justify-between items-center bg-gray-50 p-2 rounded-lg';
+                    div.innerHTML = `
+                        <span class="font-medium">${emp.name}</span>
+                        <button data-id="${emp.id}" class="remove-employee-btn text-red-500 hover:text-red-700 font-bold">&times;</button>
+                    `;
+                    employeeList.appendChild(div);
+                });
+            }
+
+            function generateSchedule(week) {
+                scheduleContainer.innerHTML = '';
+                if (employees.length === 0) {
+                    scheduleContainer.innerHTML = '<p class="text-center text-gray-500 p-8">Bitte fügen Sie Mitarbeiter hinzu.</p>';
+                    actionButtons.classList.add('hidden');
+                    return;
+                }
+                actionButtons.classList.remove('hidden');
+
+                const weekStart = week[0];
+                const weekEnd = week[6];
+                
+                // --- BUILD THE HTML FOR THE SCHEDULE ---
+                let headerHTML = `
+                    <div class="flex justify-between items-center mb-4">
+                        <img src="logo.png" alt="Logo" class="h-16" onerror="this.style.display='none'">
+                        <h2 class="text-4xl font-bold text-center text-amber-800">ZieglerBräu Biergarten</h2>
+                        <img src="logo.png" alt="Logo" class="h-16" onerror="this.style.display='none'">
+                    </div>
+                    <div class="text-left mb-4">
+                        <span class="font-bold">Datum:</span> ${weekStart.toLocaleDateString('de-DE')} - ${weekEnd.toLocaleDateString('de-DE')}
+                    </div>
+                `;
+
+                let table = `<table class="min-w-full border-collapse border-2 border-amber-600">`;
+                
+                // Table Header
+                const daysOfWeek = ['MO', 'RUHETAG', 'MI', 'DO', 'FR', 'SA', 'SO'];
+                table += `<thead><tr class="bg-amber-600 text-white font-bold">
+                            <th class="border-2 border-amber-600 p-2">NAME</th>`;
+                week.forEach((day, index) => {
+                    table += `<th class="border-2 border-amber-600 p-2 text-center">${daysOfWeek[index]}<br>${day.getDate()}.</th>`;
+                });
+                table += `</tr></thead>`;
+
+                // Table Body
+                table += `<tbody>`;
+                employees.forEach(emp => {
+                    table += `<tr class="border-2 border-amber-600">
+                                <td class="border-2 border-amber-600 p-2 font-semibold">${emp.name}</td>`;
+                    week.forEach(day => {
+                        const dayString = formatDate(day);
+                        const cellId = `${emp.id}-${dayString}`;
+                        const shiftText = scheduleData[cellId] || '';
+                        
+                        table += `<td class="p-0 align-middle border-2 border-amber-600">
+                                    <input type="text" data-cell-id="${cellId}" class="schedule-input w-full h-12 text-center border-none focus:ring-2 focus:ring-blue-500 font-semibold" 
+                                           value="${shiftText}">
+                                  </td>`;
+                    });
+                    table += `</tr>`;
+                });
+                table += `</tbody></table>`;
+                
+                scheduleContainer.innerHTML = headerHTML + table;
+            }
+
+            // --- EVENT HANDLERS ---
+            function handleAddEmployee() {
+                const name = employeeNameInput.value.trim();
+                if (name) {
+                    employees.push({ id: Date.now(), name });
+                    renderEmployees();
+                    employeeNameInput.value = '';
+                    displayWeek(currentDate);
+                }
+            }
+
+            function handleRemoveEmployee(e) {
+                if (e.target.classList.contains('remove-employee-btn')) {
+                    const idToRemove = parseInt(e.target.dataset.id);
+                    employees = employees.filter(emp => emp.id !== idToRemove);
+                    renderEmployees();
+                    displayWeek(currentDate);
+                }
+            }
+
+            function handleScheduleChange(e) {
+                if (e.target.classList.contains('schedule-input')) {
+                    const input = e.target;
+                    const cellId = input.dataset.cellId;
+                    scheduleData[cellId] = input.value;
+                }
+            }
+            
+            function handleExportPdf() {
+                const { jsPDF } = window.jspdf;
+                const elementToCapture = document.getElementById('schedule-container');
+                const exportButton = document.getElementById('export-pdf-btn');
+
+                exportButton.disabled = true;
+                exportButton.textContent = 'Exportiere...';
+
+                html2canvas(elementToCapture, { scale: 2, useCORS: true }).then(canvas => {
+                    const imgData = canvas.toDataURL('image/png');
+                    const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+
+                    const pdfWidth = pdf.internal.pageSize.getWidth();
+                    const pdfHeight = pdf.internal.pageSize.getHeight();
+                    const canvasWidth = canvas.width;
+                    const canvasHeight = canvas.height;
+                    const ratio = canvasWidth / canvasHeight;
+                    
+                    let newCanvasWidth = pdfWidth - 40;
+                    let newCanvasHeight = newCanvasWidth / ratio;
+
+                    if (newCanvasHeight > pdfHeight - 40) {
+                        newCanvasHeight = pdfHeight - 40;
+                        newCanvasWidth = newCanvasHeight * ratio;
+                    }
+
+                    const x = (pdfWidth - newCanvasWidth) / 2;
+                    const y = (pdfHeight - newCanvasHeight) / 2;
+                    
+                    pdf.addImage(imgData, 'PNG', x, y, newCanvasWidth, newCanvasHeight);
+                    
+                    const week = getWeek(currentDate);
+                    pdf.save(`Schichtplan-KW${week[0].getWeek()}.pdf`);
+                    
+                    exportButton.disabled = false;
+                    exportButton.textContent = 'Als PDF exportieren';
+                }).catch(err => {
+                    console.error("Fehler beim Erstellen des PDF:", err);
+                    alert("Ein Fehler ist beim PDF-Export aufgetreten.");
+                    exportButton.disabled = false;
+                    exportButton.textContent = 'Als PDF exportieren';
+                });
+            }
+            
+            function addEventListeners() {
+                addEmployeeBtn.addEventListener('click', handleAddEmployee);
+                employeeList.addEventListener('click', handleRemoveEmployee);
+                
+                // Use event delegation for input fields
+                scheduleContainer.addEventListener('input', handleScheduleChange);
+                
+                exportPdfBtn.addEventListener('click', handleExportPdf);
+                
+                prevWeekBtn.addEventListener('click', () => {
+                    currentDate.setDate(currentDate.getDate() - 7);
+                    displayWeek(currentDate);
+                });
+                currentWeekBtn.addEventListener('click', () => {
+                    currentDate = new Date();
+                    displayWeek(currentDate);
+                });
+                nextWeekBtn.addEventListener('click', () => {
+                    currentDate.setDate(currentDate.getDate() + 7);
+                    displayWeek(currentDate);
+                });
+            }
+
+            // Helper to get week number
+            Date.prototype.getWeek = function() {
+                var date = new Date(this.getTime());
+                date.setHours(0, 0, 0, 0);
+                date.setDate(date.getDate() + 3 - (date.getDay() + 6) % 7);
+                var week1 = new Date(date.getFullYear(), 0, 4);
+                return 1 + Math.round(((date.getTime() - week1.getTime()) / 86400000 - 3 + (week1.getDay() + 6) % 7) / 7);
+            }
+
+            // --- START THE APP ---
+            initialize();
+        });
+    </script>
+</body>
+</html>
